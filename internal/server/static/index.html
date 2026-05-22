@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AsyncTeam</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+h1 { color: #333; }
+.agent { border: 1px solid #ddd; padding: 1rem; margin: 1rem 0; border-radius: 6px; }
+.agent-header { display: flex; justify-content: space-between; align-items: center; }
+.stream-box { background: #111; color: #0f0; font-family: monospace; height: 200px; overflow-y: auto; padding: 0.5rem; margin-top: 0.5rem; border-radius: 4px; white-space: pre-wrap; }
+input, textarea, select { display: block; width: 100%; margin: 0.5rem 0; padding: 0.5rem; box-sizing: border-box; }
+button { padding: 0.5rem 1rem; margin: 0.25rem; cursor: pointer; }
+.error { color: #c00; }
+.success { color: #080; }
+.interactions { margin-top: 0.5rem; }
+.interactions input { display: inline-block; width: auto; margin-right: 0.5rem; }
+</style>
+</head>
+<body>
+<h1>AsyncTeam</h1>
+
+<div id="app">
+  <h2>Agents</h2>
+  <div id="agents"></div>
+
+  <h2>Create Agent</h2>
+  <form id="createForm">
+    <input type="text" id="name" placeholder="Name" required>
+    <input type="text" id="folder" placeholder="Folder" required>
+    <textarea id="prompt" placeholder="Prompt" rows="4" required></textarea>
+    <select id="launcher"></select>
+    <button type="submit">Create</button>
+  </form>
+  <div id="msg"></div>
+</div>
+
+<script>
+const API = '/api';
+let agents = [];
+let streams = {}; // agentName -> EventSource
+
+async function loadAgents() {
+  const res = await fetch(`${API}/agents`);
+  const data = await res.json();
+  agents = data.agents || [];
+  renderAgents();
+}
+
+function renderAgents() {
+  const container = document.getElementById('agents');
+  container.innerHTML = '';
+  agents.forEach(a => {
+    const div = document.createElement('div');
+    div.className = 'agent';
+    const streamId = `stream-${a.name}`;
+    div.innerHTML = `
+      <div class="agent-header">
+        <strong>${escapeHtml(a.name)}</strong> (${escapeHtml(a.launcher)})
+        <span>
+          <button onclick="startAgent('${escapeHtml(a.name)}')">Start</button>
+          <button onclick="stopAgent('${escapeHtml(a.name)}')">Stop</button>
+          <button onclick="deleteAgent('${escapeHtml(a.name)}')">Delete</button>
+        </span>
+      </div>
+      <div>Folder: ${escapeHtml(a.folder)}</div>
+      <div>Prompt: ${escapeHtml(a.prompt)}</div>
+      <div>
+        <button onclick="connectStream('${escapeHtml(a.name)}')">Connect</button>
+        <button onclick="disconnectStream('${escapeHtml(a.name)}')">Disconnect</button>
+      </div>
+      <div id="${streamId}" class="stream-box"></div>
+      <div class="interactions">
+        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'approve')">Approve</button>
+        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'reject')">Reject</button>
+        <input type="text" id="comment-${escapeHtml(a.name)}" placeholder="Comment">
+        <button onclick="sendComment('${escapeHtml(a.name)}')">Send Comment</button>
+      </div>
+    `;
+    container.appendChild(div);
+  });
+}
+
+async function loadLaunchers() {
+  const res = await fetch(`${API}/launchers`);
+  const data = await res.json();
+  const sel = document.getElementById('launcher');
+  sel.innerHTML = '';
+  (data.launchers || []).forEach(l => {
+    const opt = document.createElement('option');
+    opt.value = l.id;
+    opt.textContent = l.name;
+    if (l.default) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
+document.getElementById('createForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const body = {
+    name: document.getElementById('name').value,
+    folder: document.getElementById('folder').value,
+    prompt: document.getElementById('prompt').value,
+    launcher: document.getElementById('launcher').value,
+  };
+  const res = await fetch(`${API}/agents`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const msg = document.getElementById('msg');
+  if (res.ok) {
+    msg.className = 'success';
+    msg.textContent = 'Agent created!';
+    document.getElementById('createForm').reset();
+    loadLaunchers();
+    loadAgents();
+  } else {
+    const err = await res.json().catch(() => ({ message: 'Unknown error' }));
+    msg.className = 'error';
+    msg.textContent = err.message || 'Error';
+  }
+});
+
+async function deleteAgent(name) {
+  if (!confirm(`Delete agent "${name}"?`)) return;
+  const res = await fetch(`${API}/agents/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  if (res.ok) loadAgents();
+  else alert('Failed to delete');
+}
+
+async function startAgent(name) {
+  const res = await fetch(`${API}/agents/${encodeURIComponent(name)}/start`, { method: 'POST' });
+  if (res.ok) {
+    alert('Agent started');
+    loadAgents();
+  } else {
+    const err = await res.json().catch(() => ({ message: 'Failed to start' }));
+    alert(err.message);
+  }
+}
+
+async function stopAgent(name) {
+  const res = await fetch(`${API}/agents/${encodeURIComponent(name)}/stop`, { method: 'POST' });
+  if (res.ok) {
+    alert('Agent stopped');
+    loadAgents();
+  } else {
+    const err = await res.json().catch(() => ({ message: 'Failed to stop' }));
+    alert(err.message);
+  }
+}
+
+function connectStream(name) {
+  // We need session ID to stream. For simplicity, we'll get it via the agent's active session.
+  // But we don't have session ID in the agent list. Let's query the session endpoint.
+  // Actually, the API doesn't list sessions by agent name. We'll need to adjust or use a workaround.
+  // For now, we can only stream if we know the session ID. We'll store it when starting.
+  alert('Stream connection requires session ID. Start the agent first, then use the API directly for now.');
+}
+
+function disconnectStream(name) {
+  // placeholder
+}
+
+async function sendInteraction(name, type) {
+  alert('Interaction requires session ID. Use the API directly for now.');
+}
+
+async function sendComment(name) {
+  alert('Interaction requires session ID. Use the API directly for now.');
+}
+
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+loadLaunchers();
+loadAgents();
+</script>
+</body>
+</html>

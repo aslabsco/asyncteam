@@ -1,0 +1,33 @@
+# Go binaries
+*.exe
+*.test
+*.out
+asyncteam
+
+# Dependencies
+vendor/
+
+# SQLite
+*.db
+*.db-shm
+*.db-wal
+
+# Build artifacts
+dist/
+build/
+
+# Logs
+*.log
+
+# Environment
+.env*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.tmp
+
+# OS
+.DS_Store
+Thumbs.db

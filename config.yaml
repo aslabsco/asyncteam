@@ -1,0 +1,17 @@
+launchers:
+  kimi:
+    binary: kimi
+    args: ["--prompt", "{{.Prompt}}", "--folder", "{{.Folder}}"]
+    interaction_template: "{{.Type}}: {{.Content}}\n"
+  claude:
+    binary: claude-code
+    args: ["--dir", "{{.Folder}}"]
+    interaction_template: '{"action":"{{.Type}}","message":"{{.Content}}"}\n'
+  gemini:
+    binary: gemini-cli
+    args: ["--cwd", "{{.Folder}}", "--prompt", "{{.Prompt}}"]
+    interaction_template: "{{.Type}}: {{.Content}}\n"
+  codex:
+    binary: codex
+    args: ["--cwd", "{{.Folder}}"]
+    interaction_template: '{"type":"{{.Type}}","content":"{{.Content}}"}\n'
