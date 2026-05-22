@@ -46,11 +46,11 @@ The `config.yaml` file defines which AI tools the system can use. Example:
 launchers:
   kimi:
     binary: kimi
-    args: ["--prompt", "{{.Prompt}}", "--folder", "{{.Folder}}"]
+    args: ["--prompt", "{{.Prompt}}"]
     interaction_template: "{{.Type}}: {{.Content}}\n"
   claude:
     binary: claude-code
-    args: ["--dir", "{{.Folder}}"]
+    args: []
     interaction_template: '{"action":"{{.Type}}","message":"{{.Content}}"}\n'
 ```
 

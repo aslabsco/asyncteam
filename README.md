@@ -180,12 +180,12 @@ AsyncTeam is driven by a top-level `config.yaml` that defines which AI tools you
 launchers:
   kimi:
     binary: kimi
-    args: ["--prompt", "{{.Prompt}}", "--folder", "{{.Folder}}"]
+    args: ["--prompt", "{{.Prompt}}"]
     interaction_template: "{{.Type}}: {{.Content}}\n"
 
   claude:
     binary: claude-code
-    args: ["--dir", "{{.Folder}}"]
+    args: []
     interaction_template: '{"action":"{{.Type}}","message":"{{.Content}}"}\n'
 ```
 
