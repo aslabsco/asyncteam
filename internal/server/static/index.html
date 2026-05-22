@@ -5,77 +5,117 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AsyncTeam</title>
 <style>
-body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
-h1 { color: #333; }
-.agent { border: 1px solid #ddd; padding: 1rem; margin: 1rem 0; border-radius: 6px; }
-.agent-header { display: flex; justify-content: space-between; align-items: center; }
-.stream-box { background: #111; color: #0f0; font-family: monospace; height: 200px; overflow-y: auto; padding: 0.5rem; margin-top: 0.5rem; border-radius: 4px; white-space: pre-wrap; }
-input, textarea, select { display: block; width: 100%; margin: 0.5rem 0; padding: 0.5rem; box-sizing: border-box; }
-button { padding: 0.5rem 1rem; margin: 0.25rem; cursor: pointer; }
+body { font-family: system-ui, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #333; }
+h1 { color: #222; margin-bottom: 0.25rem; }
+.subtitle { color: #666; margin-bottom: 1.5rem; }
+.agent { border: 1px solid #ddd; padding: 1rem; margin: 1rem 0; border-radius: 8px; background: #fafafa; }
+.agent-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; }
+.agent-title { font-size: 1.1rem; font-weight: bold; }
+.agent-meta { color: #555; font-size: 0.9rem; margin-bottom: 0.5rem; }
+.session-info { background: #eef; padding: 0.4rem 0.6rem; border-radius: 4px; font-size: 0.85rem; margin: 0.5rem 0; }
+.session-info.running { background: #e6f7e6; }
+.session-info.terminated { background: #f7e6e6; }
+.stream-box { background: #111; color: #0f0; font-family: monospace; height: 200px; overflow-y: auto; padding: 0.5rem; margin-top: 0.5rem; border-radius: 4px; white-space: pre-wrap; font-size: 0.85rem; }
+.stream-box .status-line { color: #ff0; }
+input, textarea, select { display: block; width: 100%; margin: 0.5rem 0; padding: 0.5rem; box-sizing: border-box; border: 1px solid #ccc; border-radius: 4px; }
+button { padding: 0.4rem 0.8rem; margin: 0.2rem; cursor: pointer; border: 1px solid #bbb; border-radius: 4px; background: #f0f0f0; }
+button:hover { background: #e0e0e0; }
+button.primary { background: #0066cc; color: white; border-color: #0055aa; }
+button.primary:hover { background: #0055aa; }
+button.danger { background: #cc3300; color: white; border-color: #aa2200; }
+button.danger:hover { background: #aa2200; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
 .error { color: #c00; }
 .success { color: #080; }
-.interactions { margin-top: 0.5rem; }
-.interactions input { display: inline-block; width: auto; margin-right: 0.5rem; }
+.interactions { margin-top: 0.5rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.interactions input { display: inline-block; width: auto; flex: 1; min-width: 120px; margin: 0; }
+.create-box { border: 1px solid #ddd; padding: 1rem; border-radius: 8px; background: #fafafa; margin-top: 1rem; }
 </style>
 </head>
 <body>
 <h1>AsyncTeam</h1>
+<div class="subtitle">Coordinate asynchronous AI agents</div>
 
 <div id="app">
   <h2>Agents</h2>
-  <div id="agents"></div>
+  <div id="agents"><em>Loading...</em></div>
 
-  <h2>Create Agent</h2>
-  <form id="createForm">
-    <input type="text" id="name" placeholder="Name" required>
-    <input type="text" id="folder" placeholder="Folder" required>
-    <textarea id="prompt" placeholder="Prompt" rows="4" required></textarea>
-    <select id="launcher"></select>
-    <button type="submit">Create</button>
-  </form>
-  <div id="msg"></div>
+  <div class="create-box">
+    <h3>Create Agent</h3>
+    <form id="createForm">
+      <input type="text" id="name" placeholder="Name (e.g., CodeReviewer)" required>
+      <input type="text" id="folder" placeholder="Folder (absolute path)" required>
+      <textarea id="prompt" placeholder="Prompt (AI instruction)" rows="3" required></textarea>
+      <select id="launcher"></select>
+      <button type="submit" class="primary">Create</button>
+    </form>
+    <div id="msg"></div>
+  </div>
 </div>
 
 <script>
 const API = '/api';
 let agents = [];
-let streams = {}; // agentName -> EventSource
+let sessions = {}; // agentName -> { session, es }
 
 async function loadAgents() {
   const res = await fetch(`${API}/agents`);
   const data = await res.json();
   agents = data.agents || [];
+  // Discover active sessions for each agent
+  sessions = {};
+  for (const a of agents) {
+    const sres = await fetch(`${API}/agents/${encodeURIComponent(a.name)}/session`);
+    if (sres.status === 200) {
+      sessions[a.name] = { session: await sres.json(), es: null };
+    }
+  }
   renderAgents();
 }
 
 function renderAgents() {
   const container = document.getElementById('agents');
+  if (agents.length === 0) {
+    container.innerHTML = '<em>No agents yet. Create one above.</em>';
+    return;
+  }
   container.innerHTML = '';
   agents.forEach(a => {
+    const s = sessions[a.name];
+    const sessionId = s ? s.session.id : null;
+    const status = s ? s.session.status : 'idle';
+    const isRunning = status === 'running';
+
     const div = document.createElement('div');
     div.className = 'agent';
     const streamId = `stream-${a.name}`;
     div.innerHTML = `
       <div class="agent-header">
-        <strong>${escapeHtml(a.name)}</strong> (${escapeHtml(a.launcher)})
-        <span>
-          <button onclick="startAgent('${escapeHtml(a.name)}')">Start</button>
-          <button onclick="stopAgent('${escapeHtml(a.name)}')">Stop</button>
+        <div>
+          <div class="agent-title">${escapeHtml(a.name)}</div>
+          <div class="agent-meta">Launcher: ${escapeHtml(a.launcher)} | Folder: ${escapeHtml(a.folder)}</div>
+        </div>
+        <div>
+          <button class="primary" onclick="startAgent('${escapeHtml(a.name)}')" ${isRunning ? 'disabled' : ''}>Start</button>
+          <button class="danger" onclick="stopAgent('${escapeHtml(a.name)}')" ${!isRunning ? 'disabled' : ''}>Stop</button>
           <button onclick="deleteAgent('${escapeHtml(a.name)}')">Delete</button>
-        </span>
+        </div>
       </div>
-      <div>Folder: ${escapeHtml(a.folder)}</div>
-      <div>Prompt: ${escapeHtml(a.prompt)}</div>
+      <div class="agent-meta">Prompt: ${escapeHtml(a.prompt)}</div>
+      <div class="session-info ${isRunning ? 'running' : (status !== 'idle' ? 'terminated' : '')}">
+        ${isRunning ? `🟢 Running — Session #${sessionId}` : (status !== 'idle' ? `🔴 ${capitalize(status)} — Session #${sessionId}` : '⚪ Idle')}
+      </div>
       <div>
-        <button onclick="connectStream('${escapeHtml(a.name)}')">Connect</button>
-        <button onclick="disconnectStream('${escapeHtml(a.name)}')">Disconnect</button>
+        <button onclick="connectStream('${escapeHtml(a.name)}')" ${!sessionId ? 'disabled' : ''}>Connect Stream</button>
+        <button onclick="disconnectStream('${escapeHtml(a.name)}')" ${!sessionId ? 'disabled' : ''}>Disconnect</button>
+        <button onclick="clearStream('${escapeHtml(a.name)}')">Clear</button>
       </div>
       <div id="${streamId}" class="stream-box"></div>
       <div class="interactions">
-        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'approve')">Approve</button>
-        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'reject')">Reject</button>
-        <input type="text" id="comment-${escapeHtml(a.name)}" placeholder="Comment">
-        <button onclick="sendComment('${escapeHtml(a.name)}')">Send Comment</button>
+        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'approve')" ${!isRunning ? 'disabled' : ''}>Approve</button>
+        <button onclick="sendInteraction('${escapeHtml(a.name)}', 'reject')" ${!isRunning ? 'disabled' : ''}>Reject</button>
+        <input type="text" id="comment-${escapeHtml(a.name)}" placeholder="Comment" ${!isRunning ? 'disabled' : ''}>
+        <button onclick="sendComment('${escapeHtml(a.name)}')" ${!isRunning ? 'disabled' : ''}>Send</button>
       </div>
     `;
     container.appendChild(div);
@@ -114,7 +154,6 @@ document.getElementById('createForm').addEventListener('submit', async e => {
     msg.className = 'success';
     msg.textContent = 'Agent created!';
     document.getElementById('createForm').reset();
-    loadLaunchers();
     loadAgents();
   } else {
     const err = await res.json().catch(() => ({ message: 'Unknown error' }));
@@ -125,6 +164,7 @@ document.getElementById('createForm').addEventListener('submit', async e => {
 
 async function deleteAgent(name) {
   if (!confirm(`Delete agent "${name}"?`)) return;
+  disconnectStream(name);
   const res = await fetch(`${API}/agents/${encodeURIComponent(name)}`, { method: 'DELETE' });
   if (res.ok) loadAgents();
   else alert('Failed to delete');
@@ -133,8 +173,9 @@ async function deleteAgent(name) {
 async function startAgent(name) {
   const res = await fetch(`${API}/agents/${encodeURIComponent(name)}/start`, { method: 'POST' });
   if (res.ok) {
-    alert('Agent started');
-    loadAgents();
+    const data = await res.json();
+    sessions[name] = { session: { id: data.session_id, status: 'running' }, es: null };
+    renderAgents();
   } else {
     const err = await res.json().catch(() => ({ message: 'Failed to start' }));
     alert(err.message);
@@ -144,8 +185,12 @@ async function startAgent(name) {
 async function stopAgent(name) {
   const res = await fetch(`${API}/agents/${encodeURIComponent(name)}/stop`, { method: 'POST' });
   if (res.ok) {
-    alert('Agent stopped');
-    loadAgents();
+    disconnectStream(name);
+    const data = await res.json();
+    if (sessions[name]) {
+      sessions[name].session.status = data.status;
+    }
+    renderAgents();
   } else {
     const err = await res.json().catch(() => ({ message: 'Failed to stop' }));
     alert(err.message);
@@ -153,27 +198,124 @@ async function stopAgent(name) {
 }
 
 function connectStream(name) {
-  // We need session ID to stream. For simplicity, we'll get it via the agent's active session.
-  // But we don't have session ID in the agent list. Let's query the session endpoint.
-  // Actually, the API doesn't list sessions by agent name. We'll need to adjust or use a workaround.
-  // For now, we can only stream if we know the session ID. We'll store it when starting.
-  alert('Stream connection requires session ID. Start the agent first, then use the API directly for now.');
+  const s = sessions[name];
+  if (!s || !s.session || !s.session.id) {
+    alert('No active session to connect to');
+    return;
+  }
+  if (s.es) return; // already connected
+
+  const box = document.getElementById(`stream-${name}`);
+  const sessionId = s.session.id;
+  const es = new EventSource(`${API}/sessions/${sessionId}/stream`);
+
+  es.addEventListener('chunk', e => {
+    try {
+      const data = JSON.parse(e.data);
+      const line = document.createElement('div');
+      line.textContent = `[${data.sequence}] ${data.content}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    } catch (err) {
+      console.error('Failed to parse chunk', err);
+    }
+  });
+
+  es.addEventListener('status', e => {
+    try {
+      const data = JSON.parse(e.data);
+      const line = document.createElement('div');
+      line.className = 'status-line';
+      line.textContent = `[STATUS] ${data.status}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    } catch (err) {
+      console.error('Failed to parse status', err);
+    }
+  });
+
+  es.addEventListener('error', e => {
+    const line = document.createElement('div');
+    line.style.color = '#f55';
+    line.textContent = '[ERROR] Stream error';
+    box.appendChild(line);
+  });
+
+  es.onopen = () => {
+    const line = document.createElement('div');
+    line.style.color = '#888';
+    line.textContent = '[CONNECTED]';
+    box.appendChild(line);
+  };
+
+  s.es = es;
 }
 
 function disconnectStream(name) {
-  // placeholder
+  const s = sessions[name];
+  if (s && s.es) {
+    s.es.close();
+    s.es = null;
+    const box = document.getElementById(`stream-${name}`);
+    if (box) {
+      const line = document.createElement('div');
+      line.style.color = '#888';
+      line.textContent = '[DISCONNECTED]';
+      box.appendChild(line);
+    }
+  }
+}
+
+function clearStream(name) {
+  const box = document.getElementById(`stream-${name}`);
+  if (box) box.innerHTML = '';
 }
 
 async function sendInteraction(name, type) {
-  alert('Interaction requires session ID. Use the API directly for now.');
+  const s = sessions[name];
+  if (!s || !s.session || !s.session.id) {
+    alert('No active session');
+    return;
+  }
+  const res = await fetch(`${API}/sessions/${s.session.id}/interactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: 'Failed' }));
+    alert(err.message);
+  }
 }
 
 async function sendComment(name) {
-  alert('Interaction requires session ID. Use the API directly for now.');
+  const s = sessions[name];
+  if (!s || !s.session || !s.session.id) {
+    alert('No active session');
+    return;
+  }
+  const input = document.getElementById(`comment-${name}`);
+  const content = input.value.trim();
+  if (!content) return;
+  const res = await fetch(`${API}/sessions/${s.session.id}/interactions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'comment', content }),
+  });
+  if (res.ok) {
+    input.value = '';
+  } else {
+    const err = await res.json().catch(() => ({ message: 'Failed' }));
+    alert(err.message);
+  }
 }
 
 function escapeHtml(s) {
   return (s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function capitalize(s) {
+  return s ? s[0].toUpperCase() + s.slice(1) : s;
 }
 
 loadLaunchers();

@@ -218,6 +218,11 @@ func (s *Service) ListInteractions(ctx context.Context, sessionID int64) ([]Inte
 	return s.iStore.ListBySession(ctx, sessionID)
 }
 
+// GetActiveSessionForAgent returns the running session for an agent, if any.
+func (s *Service) GetActiveSessionForAgent(ctx context.Context, agentID int64) (*RunSession, error) {
+	return s.store.GetActiveSessionForAgent(ctx, agentID)
+}
+
 // CleanupOrphans terminates orphaned processes and marks sessions as failed.
 func (s *Service) CleanupOrphans(ctx context.Context) error {
 	sessions, err := s.store.ListRunningSessions(ctx)

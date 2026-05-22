@@ -9,15 +9,17 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/asyncteam/asyncteam/internal/agent"
+	"github.com/asyncteam/asyncteam/internal/session"
 )
 
 // RegisterAgentRoutes adds agent CRUD routes to the router.
-func RegisterAgentRoutes(r *mux.Router, svc *agent.Service) {
+func RegisterAgentRoutes(r *mux.Router, svc *agent.Service, sessionSvc *session.Service) {
 	r.HandleFunc("/api/agents", listAgents(svc)).Methods("GET")
 	r.HandleFunc("/api/agents", createAgent(svc)).Methods("POST")
 	r.HandleFunc("/api/agents/{name}", getAgent(svc)).Methods("GET")
 	r.HandleFunc("/api/agents/{name}", updateAgent(svc)).Methods("PUT")
 	r.HandleFunc("/api/agents/{name}", deleteAgent(svc)).Methods("DELETE")
+	r.HandleFunc("/api/agents/{name}/session", getAgentSession(svc, sessionSvc)).Methods("GET")
 }
 
 func listAgents(svc *agent.Service) http.HandlerFunc {
@@ -146,5 +148,33 @@ func deleteAgent(svc *agent.Service) http.HandlerFunc {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func getAgentSession(agentSvc *agent.Service, sessionSvc *session.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := mux.Vars(r)["name"]
+		a, err := agentSvc.GetByName(r.Context(), name)
+		if err != nil {
+			if strings.Contains(err.Error(), "not found") {
+				JSONError(w, http.StatusNotFound, "not_found", err.Error())
+				return
+			}
+			JSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+
+		session, err := sessionSvc.GetActiveSessionForAgent(r.Context(), a.ID)
+		if err != nil {
+			JSONError(w, http.StatusInternalServerError, "internal_error", err.Error())
+			return
+		}
+		if session == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(session)
 	}
 }

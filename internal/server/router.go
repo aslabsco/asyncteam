@@ -33,7 +33,7 @@ func Router(agentSvc *agent.Service, launcherSvc *config.Service, sessionSvc *se
 
 	// Agent routes
 	if agentSvc != nil {
-		RegisterAgentRoutes(r, agentSvc)
+		RegisterAgentRoutes(r, agentSvc, sessionSvc)
 	}
 
 	// Session and interaction routes
