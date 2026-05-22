@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"sync"
@@ -20,14 +21,16 @@ type Process struct {
 	cmd      *exec.Cmd
 	stdin    io.WriteCloser
 	stdout   io.ReadCloser
+	stderr   io.ReadCloser
 	mu       sync.Mutex
 	done     chan struct{}
 	onOutput func(string)
 	onExit   func(error)
 }
 
-// StartProcess spawns a new AI process for the given agent configuration.
-func StartProcess(agentName, folder, prompt string, launcher config.LauncherConfig, onOutput func(string), onExit func(error)) (*Process, error) {
+// NewProcess creates the subprocess, sets up pipes, and starts the OS process.
+// Pump goroutines are NOT started yet — call Start() after wiring callbacks.
+func NewProcess(agentName, folder, prompt string, launcher config.LauncherConfig) (*Process, error) {
 	// Build argument list by templating each arg
 	type tmplData struct {
 		Prompt string
@@ -59,7 +62,6 @@ func StartProcess(agentName, folder, prompt string, launcher config.LauncherConf
 	if err != nil {
 		return nil, fmt.Errorf("failed to create stdout pipe: %w", err)
 	}
-	// Also capture stderr and merge into stdout stream
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create stderr pipe: %w", err)
@@ -69,40 +71,52 @@ func StartProcess(agentName, folder, prompt string, launcher config.LauncherConf
 		return nil, fmt.Errorf("failed to start process: %w", err)
 	}
 
-	p := &Process{
-		cmd:      cmd,
-		stdin:    stdin,
-		stdout:   stdout,
-		done:     make(chan struct{}),
-		onOutput: onOutput,
-		onExit:   onExit,
-	}
+	return &Process{
+		cmd:    cmd,
+		stdin:  stdin,
+		stdout: stdout,
+		stderr: stderr,
+		done:   make(chan struct{}),
+	}, nil
+}
 
-	// Pump stdout
-	go p.pump(stdout, false)
-	go p.pump(stderr, true)
+// Start begins pumping stdout/stderr and waiting for process exit.
+// Callbacks must be set before calling Start.
+func (p *Process) Start(onOutput func(string), onExit func(error)) {
+	p.onOutput = onOutput
+	p.onExit = onExit
 
-	// Wait for exit
+	go p.pump(p.stdout, false)
+	go p.pump(p.stderr, true)
+
 	go func() {
-		err := cmd.Wait()
+		err := p.cmd.Wait()
 		close(p.done)
 		if onExit != nil {
 			onExit(err)
 		}
 	}()
-
-	return p, nil
 }
 
 func (p *Process) pump(r io.Reader, isStderr bool) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if isStderr {
-			line = "[stderr] " + line
+	reader := bufio.NewReaderSize(r, 4096)
+	buf := make([]byte, 4096)
+	for {
+		n, err := reader.Read(buf)
+		if n > 0 {
+			chunk := string(buf[:n])
+			if isStderr {
+				chunk = "[stderr] " + chunk
+			}
+			if p.onOutput != nil {
+				p.onOutput(chunk)
+			}
 		}
-		if p.onOutput != nil {
-			p.onOutput(line)
+		if err != nil {
+			if err != io.EOF && !isPipeClosed(err) {
+				slog.Error("pump read error", "isStderr", isStderr, "error", err)
+			}
+			break
 		}
 	}
 }
@@ -171,12 +185,21 @@ func (p *Process) IsRunning() bool {
 	}
 }
 
+func isPipeClosed(err error) bool {
+	if err == nil {
+		return false
+	}
+	// Common errors when a pipe is closed after process exit
+	return err.Error() == "read |0: file already closed" ||
+		err.Error() == "file already closed"
+}
+
 // FindProcessByPID checks if a process with the given PID exists.
 func FindProcessByPID(pid int) bool {
-	p, err := os.FindProcess(pid)
+	proc, err := os.FindProcess(pid)
 	if err != nil {
 		return false
 	}
-	err = p.Signal(syscall.Signal(0))
+	err = proc.Signal(syscall.Signal(0))
 	return err == nil
 }

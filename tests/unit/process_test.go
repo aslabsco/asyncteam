@@ -26,18 +26,57 @@ func TestStartProcessEcho(t *testing.T) {
 
 	launcher := config.LauncherConfig{
 		Binary:              "echo",
-		Args:                []string{"hello", "{{.Prompt}}"},
+		Args:                []string{"-n", "hello", "{{.Prompt}}"},
 		InteractionTemplate: "{{.Type}}: {{.Content}}\n",
 	}
 
-	proc, err := session.StartProcess("test", "/tmp", "world", launcher, onOutput, onExit)
+	proc, err := session.NewProcess("test", "/tmp", "world", launcher)
 	require.NoError(t, err)
 	require.NotNil(t, proc)
+
+	proc.Start(onOutput, onExit)
 
 	// Wait for process to finish
 	time.Sleep(300 * time.Millisecond)
 	assert.False(t, proc.IsRunning())
-	assert.Contains(t, outputs, "hello world")
+
+	// Echo outputs "hello world" (echo adds a space between args and a trailing newline)
+	combined := ""
+	for _, o := range outputs {
+		combined += o
+	}
+	assert.Contains(t, combined, "hello world")
+}
+
+func TestProcessLargeOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("skipping on windows")
+	}
+
+	var outputs []string
+	onOutput := func(chunk string) {
+		outputs = append(outputs, chunk)
+	}
+
+	// Generate a very long single-line output (>100KB without newlines) using python
+	launcher := config.LauncherConfig{
+		Binary:              "python3",
+		Args:                []string{"-c", "print('x' * 200000, end='')"},
+		InteractionTemplate: "{{.Type}}: {{.Content}}\n",
+	}
+
+	proc, err := session.NewProcess("test", "/tmp", "world", launcher)
+	require.NoError(t, err)
+
+	proc.Start(onOutput, nil)
+	time.Sleep(500 * time.Millisecond)
+
+	// Verify we captured the long output (may be split across chunks)
+	combined := ""
+	for _, o := range outputs {
+		combined += o
+	}
+	assert.Equal(t, 200000, len(combined), "long output should not be truncated")
 }
 
 func TestFindProcessByPID(t *testing.T) {

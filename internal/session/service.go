@@ -77,9 +77,8 @@ func (s *Service) StartAgent(ctx context.Context, agentName string) (*RunSession
 		}
 	}
 
-	// Start process (will be nil until we get PID, so we do a two-step)
-	// Actually we need PID first. Let's start the process, get PID, then create DB record.
-	proc, err := StartProcess(a.Name, a.Folder, a.Prompt, launcher, nil, nil)
+	// Create the process but don't start pumps yet
+	proc, err := NewProcess(a.Name, a.Folder, a.Prompt, launcher)
 	if err != nil {
 		return nil, fmt.Errorf("failed to start process: %w", err)
 	}
@@ -92,13 +91,11 @@ func (s *Service) StartAgent(ctx context.Context, agentName string) (*RunSession
 	}
 	sessionID := session.ID
 
-	// Wire callbacks now that we have sessionID
-	proc.onOutput = func(line string) {
-		s.handleOutput(sessionID, line)
-	}
-	proc.onExit = func(err error) {
-		s.handleExit(sessionID, err)
-	}
+	// Wire callbacks and start pumps — no race window
+	proc.Start(
+		func(line string) { s.handleOutput(sessionID, line) },
+		func(err error) { s.handleExit(sessionID, err) },
+	)
 
 	s.mu.Lock()
 	s.processes[sessionID] = proc
@@ -264,12 +261,28 @@ func (s *Service) handleOutput(sessionID int64, line string) {
 }
 
 func (s *Service) handleExit(sessionID int64, err error) {
+	ctx := context.Background()
+
+	// Check current session status — don't overwrite if already marked (e.g., terminated by user)
+	session, dbErr := s.store.GetSession(ctx, sessionID)
+	if dbErr != nil {
+		slog.Error("failed to get session for exit handler", "session", sessionID, "error", dbErr)
+	}
+	if session != nil && session.Status != "running" {
+		// Session already finished by an explicit action (e.g., StopAgent)
+		// Just clean up in-memory state
+		s.mu.Lock()
+		delete(s.processes, sessionID)
+		delete(s.seqCounter, sessionID)
+		s.mu.Unlock()
+		return
+	}
+
 	status := "completed"
 	if err != nil {
 		status = "failed"
 	}
 
-	ctx := context.Background()
 	if dbErr := s.store.FinishSession(ctx, sessionID, status); dbErr != nil {
 		slog.Error("failed to finish session", "session", sessionID, "error", dbErr)
 	}
