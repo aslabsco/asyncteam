@@ -92,6 +92,18 @@ Or open `http://localhost:8080` in your browser and use the built-in UI.
 
 ---
 
+## Web UI
+
+AsyncTeam includes a built-in single-page application that provides a visual dashboard for your agents. Once the server is running, navigate to `http://localhost:8080` to:
+
+- **Monitor Agents**: See the real-time status (idle, running, crashed) of all your configured agents.
+- **Start/Stop Sessions**: Launch new AI sessions or terminate active ones with a single click.
+- **Live Streaming**: Watch the AI output stream into your browser as it happens via Server-Sent Events.
+- **Human-in-the-Loop**: Use the interactive console to send approvals, rejections, or detailed comments to the running agent.
+- **Session History**: Review historical output and interaction logs for past sessions.
+
+---
+
 ## Architecture
 
 ```
@@ -238,6 +250,26 @@ make run
 | **Config** | YAML (gopkg.in/yaml.v3) | Human-readable, comment-friendly, git-friendly |
 | **Testing** | testify + go test | Table-driven tests, rich assertions, race detection |
 | **Logging** | log/slog | Structured JSON logs out of the box |
+
+---
+
+## Troubleshooting
+
+### SQLite / CGO Errors
+AsyncTeam uses `go-sqlite3`, which requires CGO.
+- **Error**: `Binary was compiled without CGO support` or `gcc: not found`.
+- **Solution**: Ensure `gcc` is installed and build with `CGO_ENABLED=1` (this is the default on most systems with `gcc`).
+
+### "Binary not found" for Launchers
+If you receive an error when starting an agent saying the launcher binary cannot be found:
+- **Solution**: Ensure the `binary` path defined in your `config.yaml` is either an absolute path or is available in your system's `$PATH`.
+
+### Port Already in Use
+If the server fails to start with `address already in use`:
+- **Solution**: Use the `-addr` flag to bind to a different port:
+  ```bash
+  ./asyncteam -addr :8081
+  ```
 
 ---
 

@@ -1,14 +1,14 @@
 launchers:
   kimi:
     binary: kimi
-    args: ["--prompt", "{{.Prompt}}"]
+    args: ["--print", "--prompt", "{{.Prompt}}"]
     interaction_template: "{{.Type}}: {{.Content}}\n"
   claude:
     binary: claude-code
     args: []
     interaction_template: '{"action":"{{.Type}}","message":"{{.Content}}"}\n'
   gemini:
-    binary: gemini-cli
+    binary: gemini
     args: ["--prompt", "{{.Prompt}}"]
     interaction_template: "{{.Type}}: {{.Content}}\n"
   codex:

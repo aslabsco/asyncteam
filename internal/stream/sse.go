@@ -30,34 +30,9 @@ func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64,
 		f.Flush()
 	}
 
-	// Subscribe FIRST to avoid losing events between history and live stream
+	// Subscribe before sending history so we don't drop events
 	ch := hub.Subscribe(sessionID)
 	defer hub.Unsubscribe(sessionID, ch)
-
-	// Buffer events that arrive during history send
-	pending := make([]Event, 0, 16)
-	drainPending := func() {
-		for _, evt := range pending {
-			_ = WriteSSE(w, evt.Name, evt.Data)
-		}
-		pending = pending[:0]
-	}
-
-	// Drain any events that arrived immediately after subscription
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		for {
-			select {
-			case evt, ok := <-ch:
-				if !ok {
-					return
-				}
-				pending = append(pending, evt)
-			default:
-				return
-			}
-		}
-	}()
 
 	// Send history if available
 	if getHistory != nil {
@@ -70,21 +45,20 @@ func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64,
 		}
 	}
 
-	// Now drain any events that arrived during history send
-	time.Sleep(50 * time.Millisecond)
-	for {
+	// Flush any buffered events that arrived between subscription and history send
+	drainStart := time.Now()
+	for time.Since(drainStart) < 100*time.Millisecond {
 		select {
 		case evt, ok := <-ch:
 			if !ok {
 				return
 			}
-			pending = append(pending, evt)
+			_ = WriteSSE(w, evt.Name, evt.Data)
 		default:
 			goto doneDraining
 		}
 	}
 doneDraining:
-	drainPending()
 
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
