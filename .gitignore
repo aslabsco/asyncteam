@@ -2,7 +2,7 @@
 *.exe
 *.test
 *.out
-asyncteam
+/asyncteam
 
 # Dependencies
 vendor/
