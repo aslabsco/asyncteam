@@ -70,3 +70,25 @@ func TestHubMultipleSubscribers(t *testing.T) {
 		t.Fatal("ch2 did not receive")
 	}
 }
+
+func TestHubBroadcastMany(t *testing.T) {
+	hub := stream.NewHub()
+	ch := hub.Subscribe(3)
+	defer hub.Unsubscribe(3, ch)
+
+	evts := []stream.Event{
+		{Name: "c1", Data: []byte("d1")},
+		{Name: "c2", Data: []byte("d2")},
+	}
+	hub.BroadcastMany(3, evts)
+
+	for _, expected := range evts {
+		select {
+		case received := <-ch:
+			assert.Equal(t, expected.Name, received.Name)
+			assert.Equal(t, string(expected.Data), string(received.Data))
+		case <-time.After(time.Second):
+			t.Fatal("did not receive all events")
+		}
+	}
+}
