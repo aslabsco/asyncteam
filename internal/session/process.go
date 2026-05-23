@@ -137,7 +137,12 @@ func (p *Process) WriteInteraction(launcher config.LauncherConfig, interactionTy
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	_, err = p.stdin.Write([]byte(buf.String()))
+	raw := buf.String()
+	slog.Info("writing to stdin", "type", interactionType, "raw", raw)
+	_, err = p.stdin.Write([]byte(raw))
+	if err != nil {
+		slog.Error("failed to write to stdin", "type", interactionType, "error", err)
+	}
 	return err
 }
 

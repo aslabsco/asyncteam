@@ -137,6 +137,35 @@ func (s *Store) InsertOutputChunk(ctx context.Context, sessionID int64, seq int,
 	return nil
 }
 
+// InsertOutputChunks appends multiple chunks to a session in a single transaction.
+func (s *Store) InsertOutputChunks(ctx context.Context, chunks []OutputChunk) error {
+	if len(chunks) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO output_chunk (run_session_id, sequence, content) VALUES (?, ?, ?)`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, c := range chunks {
+		if _, err := stmt.ExecContext(ctx, c.RunSessionID, c.Sequence, c.Content); err != nil {
+			return fmt.Errorf("failed to execute statement: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
+	return nil
+}
+
 // GetChunks returns output chunks for a session, optionally after a sequence.
 func (s *Store) GetChunks(ctx context.Context, sessionID int64, after int) ([]OutputChunk, error) {
 	rows, err := s.db.QueryContext(ctx,

@@ -43,7 +43,7 @@ launchers:
 	require.NoError(t, db.Migrate(sqlDB))
 
 	agentStore := agent.NewStore(sqlDB)
-	agentSvc := agent.NewService(agentStore, cfg)
+	agentSvc := agent.NewService(agentStore, cfg, nil)
 	launcherSvc := config.NewService(cfg)
 
 	r := server.Router(agentSvc, launcherSvc, nil)

@@ -56,12 +56,12 @@ launchers:
 	require.NoError(t, db.Migrate(sqlDB))
 
 	agentStore := agent.NewStore(sqlDB)
-	agentSvc := agent.NewService(agentStore, cfg)
 	launcherSvc := config.NewService(cfg)
 
 	sessionStore := session.NewStore(sqlDB)
 	interactionStore := session.NewInteractionStore(sqlDB)
 	sseHub := stream.NewHub()
+	agentSvc := agent.NewService(agentStore, cfg, sseHub)
 	sessionSvc := session.NewService(sessionStore, interactionStore, agentSvc, cfg, sseHub)
 
 	r := server.Router(agentSvc, launcherSvc, sessionSvc)

@@ -25,6 +25,7 @@ type Service struct {
 	mu         sync.RWMutex
 	processes  map[int64]*Process // sessionID -> process
 	seqCounter map[int64]int      // sessionID -> next sequence
+	chunkChans map[int64]chan OutputChunk
 }
 
 // NewService creates a new session service.
@@ -37,6 +38,7 @@ func NewService(store *Store, iStore *InteractionStore, agentSvc *agent.Service,
 		hub:        hub,
 		processes:  make(map[int64]*Process),
 		seqCounter: make(map[int64]int),
+		chunkChans: make(map[int64]chan OutputChunk),
 	}
 }
 
@@ -91,6 +93,13 @@ func (s *Service) StartAgent(ctx context.Context, agentName string) (*RunSession
 	}
 	sessionID := session.ID
 
+	// Start buffering worker
+	ch := make(chan OutputChunk, 100)
+	s.mu.Lock()
+	s.chunkChans[sessionID] = ch
+	s.mu.Unlock()
+	go s.bufferWorker(sessionID, ch)
+
 	// Wire callbacks and start pumps — no race window
 	proc.Start(
 		func(line string) { s.handleOutput(sessionID, line) },
@@ -106,6 +115,12 @@ func (s *Service) StartAgent(ctx context.Context, agentName string) (*RunSession
 	s.hub.Broadcast(sessionID, stream.Event{
 		Name: "status",
 		Data: mustJSON(map[string]string{"status": "running"}),
+	})
+
+	s.broadcast("session_started", map[string]interface{}{
+		"agent_name": a.Name,
+		"session_id": sessionID,
+		"status":     "running",
 	})
 
 	return session, nil
@@ -141,7 +156,13 @@ func (s *Service) StopAgent(ctx context.Context, agentName string) (*RunSession,
 	s.mu.Lock()
 	delete(s.processes, active.ID)
 	delete(s.seqCounter, active.ID)
+	ch, chOk := s.chunkChans[active.ID]
+	delete(s.chunkChans, active.ID)
 	s.mu.Unlock()
+
+	if chOk {
+		close(ch)
+	}
 
 	active.Status = "terminated"
 	now := time.Now().UTC()
@@ -152,6 +173,12 @@ func (s *Service) StopAgent(ctx context.Context, agentName string) (*RunSession,
 	s.hub.Broadcast(active.ID, stream.Event{
 		Name: "status",
 		Data: mustJSON(map[string]string{"status": "terminated"}),
+	})
+
+	s.broadcast("session_stopped", map[string]interface{}{
+		"agent_name": agentName,
+		"session_id": active.ID,
+		"status":     "terminated",
 	})
 
 	return active, nil
@@ -174,6 +201,7 @@ func (s *Service) Hub() *stream.Hub {
 
 // SendInteraction sends an interaction to a running session.
 func (s *Service) SendInteraction(ctx context.Context, sessionID int64, interactionType, content string) (*Interaction, error) {
+	slog.Info("sending interaction", "session", sessionID, "type", interactionType, "content", content)
 	session, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -244,20 +272,57 @@ func (s *Service) handleOutput(sessionID int64, line string) {
 	s.mu.Lock()
 	seq := s.seqCounter[sessionID]
 	s.seqCounter[sessionID] = seq + 1
+	ch := s.chunkChans[sessionID]
 	s.mu.Unlock()
 
-	ctx := context.Background()
-	if err := s.store.InsertOutputChunk(ctx, sessionID, seq, line); err != nil {
-		slog.Error("failed to insert output chunk", "session", sessionID, "error", err)
+	if ch != nil {
+		ch <- OutputChunk{
+			RunSessionID: sessionID,
+			Sequence:     seq,
+			Content:      line,
+			CreatedAt:    time.Now().UTC(),
+		}
+	}
+}
+
+func (s *Service) bufferWorker(sessionID int64, ch chan OutputChunk) {
+	var buffer []OutputChunk
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	flush := func() {
+		if len(buffer) == 0 {
+			return
+		}
+		if err := s.store.InsertOutputChunks(context.Background(), buffer); err != nil {
+			slog.Error("failed to insert output chunks", "session", sessionID, "error", err)
+		}
+		for _, c := range buffer {
+			data, _ := json.Marshal(map[string]interface{}{
+				"sequence":   c.Sequence,
+				"content":    c.Content,
+				"created_at": c.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			})
+			s.hub.Broadcast(sessionID, stream.Event{Name: "chunk", Data: data})
+		}
+		buffer = buffer[:0]
 	}
 
-	data, _ := json.Marshal(map[string]interface{}{
-		"sequence":   seq,
-		"content":    line,
-		"created_at": time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-	})
-
-	s.hub.Broadcast(sessionID, stream.Event{Name: "chunk", Data: data})
+	for {
+		select {
+		case chunk, ok := <-ch:
+			if !ok {
+				flush()
+				return
+			}
+			buffer = append(buffer, chunk)
+			if len(buffer) >= 10 {
+				flush()
+			}
+		case <-ticker.C:
+			flush()
+		}
+	}
 }
 
 func (s *Service) handleExit(sessionID int64, err error) {
@@ -268,6 +333,16 @@ func (s *Service) handleExit(sessionID int64, err error) {
 	if dbErr != nil {
 		slog.Error("failed to get session for exit handler", "session", sessionID, "error", dbErr)
 	}
+
+	// Close the buffering channel
+	s.mu.Lock()
+	ch, ok := s.chunkChans[sessionID]
+	delete(s.chunkChans, sessionID)
+	s.mu.Unlock()
+	if ok {
+		close(ch)
+	}
+
 	if session != nil && session.Status != "running" {
 		// Session already finished by an explicit action (e.g., StopAgent)
 		// Just clean up in-memory state
@@ -295,6 +370,25 @@ func (s *Service) handleExit(sessionID int64, err error) {
 	s.hub.Broadcast(sessionID, stream.Event{
 		Name: "status",
 		Data: mustJSON(map[string]string{"status": status}),
+	})
+
+	if session != nil {
+		s.broadcast("session_exited", map[string]interface{}{
+			"agent_name": session.AgentName,
+			"session_id": sessionID,
+			"status":     status,
+		})
+	}
+}
+
+func (s *Service) broadcast(name string, data interface{}) {
+	if s.hub == nil {
+		return
+	}
+	b, _ := json.Marshal(data)
+	s.hub.Broadcast(stream.SystemID, stream.Event{
+		Name: name,
+		Data: b,
 	})
 }
 

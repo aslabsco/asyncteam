@@ -3,6 +3,7 @@
 *.test
 *.out
 /asyncteam
+/asyncteam.db*
 
 # Dependencies
 vendor/

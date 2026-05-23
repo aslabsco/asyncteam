@@ -107,7 +107,7 @@ func getChunks(svc *session.Service) http.HandlerFunc {
 			return
 		}
 		afterStr := r.URL.Query().Get("after")
-		after := 0
+		after := -1
 		if afterStr != "" {
 			after, _ = strconv.Atoi(afterStr)
 		}
@@ -155,5 +155,11 @@ func streamSession(svc *session.Service) http.HandlerFunc {
 			}
 			return result, nil
 		})
+	}
+}
+
+func streamSystemEvents(svc *session.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		stream.ServeSSE(w, r, svc.Hub(), stream.SystemID, nil)
 	}
 }
