@@ -1,22 +1,26 @@
 package stream
 
 import (
-	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
 )
 
-// writeSSERaw writes a Server-Sent Event to the writer without flushing.
-func writeSSERaw(w io.Writer, event string, data []byte) error {
-	_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, string(data))
+// WriteSSERaw writes a Server-Sent Event to the writer without flushing.
+func WriteSSERaw(w io.Writer, event string, data []byte) error {
+	buf := make([]byte, 0, len("event: ")+len(event)+len("\ndata: ")+len(data)+4)
+	buf = append(buf, "event: "...)
+	buf = append(buf, event...)
+	buf = append(buf, "\ndata: "...)
+	buf = append(buf, data...)
+	buf = append(buf, "\n\n"...)
+	_, err := w.Write(buf)
 	return err
 }
 
-// WriteSSE writes a Server-Sent Event to the response writer.
+// WriteSSE writes a Server-Sent Event to the response writer and flushes.
 func WriteSSE(w http.ResponseWriter, event string, data []byte) error {
-	if err := writeSSERaw(w, event, data); err != nil {
+	if err := WriteSSERaw(w, event, data); err != nil {
 		return err
 	}
 	if f, ok := w.(http.Flusher); ok {
@@ -26,7 +30,7 @@ func WriteSSE(w http.ResponseWriter, event string, data []byte) error {
 }
 
 // ServeSSE handles an SSE connection for a session.
-func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64, getHistory func() ([]map[string]interface{}, error)) {
+func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64, writeHistory func(w io.Writer) error) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
@@ -42,13 +46,8 @@ func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64,
 	defer hub.Unsubscribe(sessionID, ch)
 
 	// Send history if available
-	if getHistory != nil {
-		history, err := getHistory()
-		if err == nil {
-			for _, item := range history {
-				data, _ := json.Marshal(item)
-				_ = writeSSERaw(w, "chunk", data)
-			}
+	if writeHistory != nil {
+		if err := writeHistory(w); err == nil {
 			if flusher != nil {
 				flusher.Flush()
 			}
@@ -64,7 +63,7 @@ func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64,
 			if !ok {
 				return
 			}
-			_ = writeSSERaw(w, evt.Name, evt.Data)
+			_ = WriteSSERaw(w, evt.Name, evt.Data)
 
 			// Try to batch more events from the channel
 		batchLoop:
@@ -74,7 +73,7 @@ func ServeSSE(w http.ResponseWriter, r *http.Request, hub *Hub, sessionID int64,
 					if !ok {
 						break batchLoop
 					}
-					_ = writeSSERaw(w, nextEvt.Name, nextEvt.Data)
+					_ = WriteSSERaw(w, nextEvt.Name, nextEvt.Data)
 				default:
 					break batchLoop
 				}

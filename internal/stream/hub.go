@@ -28,7 +28,7 @@ func NewHub() *Hub {
 
 // Subscribe registers a new subscriber for a session.
 func (h *Hub) Subscribe(sessionID int64) chan Event {
-	ch := make(chan Event, 16)
+	ch := make(chan Event, 256)
 	h.mu.Lock()
 	if h.subscribers[sessionID] == nil {
 		h.subscribers[sessionID] = make(map[chan Event]struct{})
@@ -53,6 +53,14 @@ func (h *Hub) Unsubscribe(sessionID int64, ch chan Event) {
 
 // Broadcast sends an event to all subscribers of a session.
 func (h *Hub) Broadcast(sessionID int64, evt Event) {
+	h.BroadcastMany(sessionID, []Event{evt})
+}
+
+// BroadcastMany sends multiple events to all subscribers of a session.
+func (h *Hub) BroadcastMany(sessionID int64, evts []Event) {
+	if len(evts) == 0 {
+		return
+	}
 	h.mu.RLock()
 	subs := make([]chan Event, 0, len(h.subscribers[sessionID]))
 	for ch := range h.subscribers[sessionID] {
@@ -61,11 +69,13 @@ func (h *Hub) Broadcast(sessionID int64, evt Event) {
 	h.mu.RUnlock()
 
 	for _, ch := range subs {
-		select {
-		case ch <- evt:
-		default:
-			// Drop for slow clients
-			slog.Warn("dropping event for slow client", "session", sessionID)
+		for _, evt := range evts {
+			select {
+			case ch <- evt:
+			default:
+				// Drop for slow clients
+				slog.Warn("dropping event for slow client", "session", sessionID)
+			}
 		}
 	}
 }

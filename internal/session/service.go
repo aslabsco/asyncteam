@@ -297,14 +297,17 @@ func (s *Service) bufferWorker(sessionID int64, ch chan OutputChunk) {
 		if err := s.store.InsertOutputChunks(context.Background(), buffer); err != nil {
 			slog.Error("failed to insert output chunks", "session", sessionID, "error", err)
 		}
+
+		evts := make([]stream.Event, 0, len(buffer))
 		for _, c := range buffer {
 			data, _ := json.Marshal(map[string]interface{}{
 				"sequence":   c.Sequence,
 				"content":    c.Content,
 				"created_at": c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 			})
-			s.hub.Broadcast(sessionID, stream.Event{Name: "chunk", Data: data})
+			evts = append(evts, stream.Event{Name: "chunk", Data: data})
 		}
+		s.hub.BroadcastMany(sessionID, evts)
 		buffer = buffer[:0]
 	}
 

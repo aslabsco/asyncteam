@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -140,20 +141,24 @@ func streamSession(svc *session.Service) http.HandlerFunc {
 			return
 		}
 
-		stream.ServeSSE(w, r, svc.Hub(), id, func() ([]map[string]interface{}, error) {
+		stream.ServeSSE(w, r, svc.Hub(), id, func(sw io.Writer) error {
 			chunks, err := svc.GetChunks(r.Context(), id, -1)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			var result []map[string]interface{}
-			for _, c := range chunks {
-				result = append(result, map[string]interface{}{
+			flusher, _ := sw.(http.Flusher)
+			for i, c := range chunks {
+				data, _ := json.Marshal(map[string]interface{}{
 					"sequence":   c.Sequence,
 					"content":    c.Content,
 					"created_at": c.CreatedAt.Format("2006-01-02T15:04:05Z"),
 				})
+				_ = stream.WriteSSERaw(sw, "chunk", data)
+				if flusher != nil && (i+1)%100 == 0 {
+					flusher.Flush()
+				}
 			}
-			return result, nil
+			return nil
 		})
 	}
 }
