@@ -3,6 +3,7 @@ package unit
 import (
 	"os/exec"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,8 +19,11 @@ func TestStartProcessEcho(t *testing.T) {
 		t.Skip("skipping on windows")
 	}
 
+	var mu sync.Mutex
 	var outputs []string
 	onOutput := func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
 		outputs = append(outputs, line)
 	}
 	onExit := func(err error) {}
@@ -41,10 +45,12 @@ func TestStartProcessEcho(t *testing.T) {
 	assert.False(t, proc.IsRunning())
 
 	// Echo outputs "hello world" (echo adds a space between args and a trailing newline)
+	mu.Lock()
 	combined := ""
 	for _, o := range outputs {
 		combined += o
 	}
+	mu.Unlock()
 	assert.Contains(t, combined, "hello world")
 }
 
@@ -53,8 +59,11 @@ func TestProcessLargeOutput(t *testing.T) {
 		t.Skip("skipping on windows")
 	}
 
+	var mu sync.Mutex
 	var outputs []string
 	onOutput := func(chunk string) {
+		mu.Lock()
+		defer mu.Unlock()
 		outputs = append(outputs, chunk)
 	}
 
@@ -72,10 +81,12 @@ func TestProcessLargeOutput(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 
 	// Verify we captured the long output (may be split across chunks)
+	mu.Lock()
 	combined := ""
 	for _, o := range outputs {
 		combined += o
 	}
+	mu.Unlock()
 	assert.Equal(t, 200000, len(combined), "long output should not be truncated")
 }
 

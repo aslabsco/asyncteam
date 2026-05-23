@@ -1,7 +1,6 @@
 package server
 
 import (
-	"embed"
 	"encoding/json"
 	"net/http"
 
@@ -11,9 +10,6 @@ import (
 	"github.com/asyncteam/asyncteam/internal/config"
 	"github.com/asyncteam/asyncteam/internal/session"
 )
-
-//go:embed all:static
-var staticFS embed.FS
 
 // Router creates and returns the application HTTP router with all routes wired.
 func Router(agentSvc *agent.Service, launcherSvc *config.Service, sessionSvc *session.Service) *mux.Router {
@@ -38,12 +34,13 @@ func Router(agentSvc *agent.Service, launcherSvc *config.Service, sessionSvc *se
 
 	// Session and interaction routes
 	if sessionSvc != nil {
+		r.HandleFunc("/api/events", streamSystemEvents(sessionSvc)).Methods("GET")
 		RegisterSessionRoutes(r, sessionSvc)
 		RegisterInteractionRoutes(r, sessionSvc)
 	}
 
 	// Static web UI
-	r.PathPrefix("/").Handler(http.FileServer(http.FS(staticFS)))
+	RegisterIndexRoute(r)
 
 	return r
 }

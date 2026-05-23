@@ -2,26 +2,29 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/asyncteam/asyncteam/internal/config"
+	"github.com/asyncteam/asyncteam/internal/stream"
 )
 
 // Service provides business logic for agent management.
 type Service struct {
 	store     *Store
 	cfg       *config.GlobalConfig
+	hub       *stream.Hub
 	launchers map[string]struct{}
 }
 
 // NewService creates a new agent service.
-func NewService(store *Store, cfg *config.GlobalConfig) *Service {
+func NewService(store *Store, cfg *config.GlobalConfig, hub *stream.Hub) *Service {
 	launchers := make(map[string]struct{}, len(cfg.Launchers))
 	for id := range cfg.Launchers {
 		launchers[id] = struct{}{}
 	}
-	return &Service{store: store, cfg: cfg, launchers: launchers}
+	return &Service{store: store, cfg: cfg, hub: hub, launchers: launchers}
 }
 
 // Create creates a new agent after validation.
@@ -38,6 +41,7 @@ func (s *Service) Create(ctx context.Context, a *Agent) (*Agent, error) {
 	if err := s.store.Create(ctx, a); err != nil {
 		return nil, err
 	}
+	s.broadcast("agent_created", a)
 	return a, nil
 }
 
@@ -78,6 +82,7 @@ func (s *Service) Update(ctx context.Context, name string, updates *Agent) (*Age
 	if err := s.store.Update(ctx, name, existing); err != nil {
 		return nil, err
 	}
+	s.broadcast("agent_updated", existing)
 	return existing, nil
 }
 
@@ -94,5 +99,20 @@ func (s *Service) Delete(ctx context.Context, name string) error {
 	if active {
 		return fmt.Errorf("agent %q has an active run session", name)
 	}
-	return s.store.Delete(ctx, name)
+	if err := s.store.Delete(ctx, name); err != nil {
+		return err
+	}
+	s.broadcast("agent_deleted", map[string]string{"name": name})
+	return nil
+}
+
+func (s *Service) broadcast(name string, data interface{}) {
+	if s.hub == nil {
+		return
+	}
+	b, _ := json.Marshal(data)
+	s.hub.Broadcast(stream.SystemID, stream.Event{
+		Name: name,
+		Data: b,
+	})
 }

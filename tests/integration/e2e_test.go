@@ -55,12 +55,12 @@ launchers:
 	defer sqlDB.Close()
 
 	agentStore := agent.NewStore(sqlDB)
-	agentSvc := agent.NewService(agentStore, cfg)
 	launcherSvc := config.NewService(cfg)
 
 	sessionStore := session.NewStore(sqlDB)
 	interactionStore := session.NewInteractionStore(sqlDB)
 	sseHub := stream.NewHub()
+	agentSvc := agent.NewService(agentStore, cfg, sseHub)
 	sessionSvc := session.NewService(sessionStore, interactionStore, agentSvc, cfg, sseHub)
 
 	r := server.Router(agentSvc, launcherSvc, sessionSvc)
@@ -115,7 +115,19 @@ launchers:
 	require.Equal(t, "running", sess.Status)
 
 	// Give process time to emit
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(1 * time.Second)
+
+	// 5. Verify output chunks
+	resp, err = client.Get(base + fmt.Sprintf("/sessions/%d/chunks", startResp.SessionID))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var chunksResp struct {
+		Chunks []session.OutputChunk `json:"chunks"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&chunksResp))
+	resp.Body.Close()
+	require.NotEmpty(t, chunksResp.Chunks)
+	require.Equal(t, "E2E started\n", chunksResp.Chunks[0].Content)
 
 	// 6. Send interactions
 	for _, itype := range []string{"approve", "reject"} {

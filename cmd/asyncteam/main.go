@@ -55,12 +55,13 @@ func main() {
 	// Initialize services
 	agentStore := agent.NewStore(sqlDB)
 	sseHub := stream.NewHub()
-	agentSvc := agent.NewService(agentStore, cfg)
+	agentSvc := agent.NewService(agentStore, cfg, sseHub)
 	launcherSvc := config.NewService(cfg)
 
 	sessionStore := session.NewStore(sqlDB)
 	interactionStore := session.NewInteractionStore(sqlDB)
 	sessionSvc := session.NewService(sessionStore, interactionStore, agentSvc, cfg, sseHub)
+
 	// Cleanup orphaned processes from previous crashes
 	if err := sessionSvc.CleanupOrphans(context.Background()); err != nil {
 		slog.Error("orphan cleanup failed", "error", err)

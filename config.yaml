@@ -1,7 +1,7 @@
 launchers:
   kimi:
     binary: kimi
-    args: ["--print", "--prompt", "{{.Prompt}}"]
+    args: ["--prompt", "{{.Prompt}}"]
     interaction_template: "{{.Type}}: {{.Content}}\n"
   claude:
     binary: claude-code

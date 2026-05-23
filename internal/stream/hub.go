@@ -11,6 +11,8 @@ type Hub struct {
 	subscribers map[int64]map[chan Event]struct{}
 }
 
+const SystemID int64 = 0
+
 // Event represents a message sent to subscribers.
 type Event struct {
 	Name string
